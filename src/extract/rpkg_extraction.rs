@@ -24,14 +24,16 @@ use std::{
 
 pub struct RpkgExtraction;
 
-fn output_file_extension(resource_type: &str) -> Option<&'static str> {
+/// The extension of the file that a resource of `resource_type` is extracted to. TEXT is converted to a TGA and GFXF to
+/// its GFX; every other type is written as it is, so a new type needs no change here. None for a type that is not four
+/// letters or digits, which could not be a resource type and could escape the output folder.
+fn output_file_extension(resource_type: &str) -> Option<String> {
     match resource_type {
-        "ALOC" => Some(".ALOC"),
-        "PRIM" => Some(".PRIM"),
-        "NAVP" => Some(".NAVP"),
-        "AIRG" => Some(".AIRG"),
-        "CRMD" => Some(".CRMD"),
-        "GFXF" => Some(".GFX"),
+        "TEXT" => Some(".TGA".to_string()),
+        "GFXF" => Some(".GFX".to_string()),
+        _ if resource_type.len() == 4 && resource_type.bytes().all(|b| b.is_ascii_alphanumeric()) => {
+            Some(format!(".{}", resource_type))
+        }
         _ => None,
     }
 }
@@ -69,6 +71,12 @@ impl RpkgExtraction {
                 }
             }
         }
+        let Some(file_extension) = output_file_extension(&resource_type) else {
+            let msg = std::ffi::CString::new(format!("Invalid resource type: {}", resource_type)).unwrap();
+            log_callback(msg.as_ptr());
+            return -1;
+        };
+        let file_extension_ref = &file_extension;
         let resource_count = needed_hashes_list.len();
         let target_num_threads = 10;
         let output_folder_ref = &output_folder;
@@ -151,10 +159,7 @@ impl RpkgExtraction {
                         let last_partition = resource_info.last_partition;
                         let package_path_buf = find_entry_ignoring_case(&runtime_folder_path, &last_partition);
                         let package_path = Path::new(&package_path_buf);
-                        let output_file_name = match output_file_extension(resource_type_ref) {
-                            Some(extension) => hash.clone() + extension,
-                            None => hash.clone() + "." + resource_type_ref,
-                        };
+                        let output_file_name = hash.clone() + file_extension_ref;
                         let aloc_or_prim_file_path_buf =
                             alocs_or_prims_output_folder_path_ref.join(output_file_name);
                         let aloc_or_prim_file_path_buf = aloc_or_prim_file_path_buf.as_os_str().to_str().unwrap();
@@ -196,7 +201,6 @@ impl RpkgExtraction {
                             }
                         };
 
-                        let file_extension: String;
                         if resource_type_ref == "TEXT" {
                             // Try different game versions until one works
                             // H1 (HM2016) first since it's most likely for older maps
@@ -314,7 +318,6 @@ impl RpkgExtraction {
                                     continue 'resources;
                                 }
                             };
-                            file_extension = ".TGA".to_string();
                         } else if resource_type_ref == "GFXF" {
                             resource_contents = match extract_gfx_from_gfxf(&resource_contents) {
                                 Ok(gfx_data) => gfx_data,
@@ -329,17 +332,9 @@ impl RpkgExtraction {
                                     continue 'resources;
                                 }
                             };
-                            file_extension = ".GFX".to_string();
-                        } else if let Some(extension) = output_file_extension(resource_type_ref) {
-                            file_extension = extension.to_string();
-                        } else {
-                            let msg = std::ffi::CString::new(format!("Invalid resource type: {}", resource_type_ref)).unwrap();
-                            log_callback(msg.as_ptr());
-                            chunk_failed = true;
-                            continue 'resources;
                         }
                         let resource_file_path_buf =
-                            output_folder_path.join(hash.clone() + &file_extension);
+                            output_folder_path.join(hash.clone() + file_extension_ref);
                         let resource_file_path =
                             resource_file_path_buf.as_os_str().to_str().unwrap();
                         // extracted += 1;
@@ -643,24 +638,31 @@ mod tests {
 
     #[test]
     fn existing_resource_extensions_are_preserved() {
-        assert_eq!(output_file_extension("ALOC"), Some(".ALOC"));
-        assert_eq!(output_file_extension("PRIM"), Some(".PRIM"));
-        assert_eq!(output_file_extension("NAVP"), Some(".NAVP"));
-        assert_eq!(output_file_extension("AIRG"), Some(".AIRG"));
-        assert_eq!(output_file_extension("CRMD"), Some(".CRMD"));
-        assert_eq!(output_file_extension("GFXF"), Some(".GFX"));
+        for (resource_type, extension) in [
+            ("ALOC", ".ALOC"),
+            ("PRIM", ".PRIM"),
+            ("NAVP", ".NAVP"),
+            ("AIRG", ".AIRG"),
+            ("CRMD", ".CRMD"),
+            ("GFXF", ".GFX"),
+            ("TEXT", ".TGA"),
+        ] {
+            assert_eq!(output_file_extension(resource_type).as_deref(), Some(extension));
+        }
     }
 
     #[test]
-    fn unsupported_resource_types_have_no_output_extension() {
-        assert_eq!(output_file_extension("XXXX"), None);
+    fn any_other_resource_type_is_written_as_it_is() {
+        assert_eq!(output_file_extension("SCDA").as_deref(), Some(".SCDA"));
+        assert_eq!(output_file_extension("MATI").as_deref(), Some(".MATI"));
+        assert_eq!(output_file_extension("XXXX").as_deref(), Some(".XXXX"));
     }
 
     #[test]
-    fn test_output_file_extension_coverage() {
-        assert_eq!(output_file_extension("TEXT"), None);
-        assert_eq!(output_file_extension(""), None);
-        assert_eq!(output_file_extension("MATI"), None);
+    fn resource_types_that_could_not_be_a_type_are_refused() {
+        for resource_type in ["", "SCD", "SCDAS", "../A", "A/B.", "SC A"] {
+            assert_eq!(output_file_extension(resource_type), None, "{resource_type}");
+        }
     }
 
     #[test]
