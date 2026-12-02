@@ -1,3 +1,10 @@
+# navkit-rpkg-lib v1.11.0
+
+## Enhancements
+- Extract any resource type as raw bytes
+
+Full Changelog: https://github.com/glacier-modding/navkit-rpkg-lib/compare/v1.10.0...v1.11.0
+
 # navkit-rpkg-lib v1.10.0
 
 ## Enhancements
