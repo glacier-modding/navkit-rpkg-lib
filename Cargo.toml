@@ -27,7 +27,7 @@ serde-smile = "0.3.1"
 glacier-texture = "2.2.0"
 glacier-ini = "1.0.0"
 glacier-base = "0.2.1"
-glacier-bin1 = { git = "https://github.com/atampy25/glacier-bin1", default-features = false, features = ["h3", "GFXF"] }
+glacier-bin1 = { git = "https://github.com/atampy25/glacier-bin1", default-features = false, features = ["h3", "fl", "GFXF"] }
 ecow = "0.3.1"
 
 [dependencies.glacier-commons]
@@ -53,6 +53,8 @@ serde = ["dep:serde", "dep:serde-hex"]
 
 [dev-dependencies]
 serde_json = "1.0.116"
+# Writes 007 First Light packages for the tests, which rpkg-rs 1 reads but cannot write.
+rpkg-rs-2 = { git = "https://github.com/dafitius/rpkg-rs", branch = "v2", package = "rpkg-rs" }
 
 [build-dependencies]
 cbindgen = "0.29.4"

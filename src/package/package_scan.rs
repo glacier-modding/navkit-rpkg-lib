@@ -1,6 +1,6 @@
+use crate::package::game::Game;
 use crate::package::game_path::{find_entry_ignoring_case, resolve_game_path};
 use anyhow::Context;
-use glacier_base::encryption::xtea::XteaConfig;
 use glacier_ini::IniFileSystem;
 use itertools::Itertools;
 use rpkg_rs::resource::partition_manager::{PartitionManager, PartitionState};
@@ -36,9 +36,14 @@ impl PackageScan {
         log_callback: extern "C" fn(*const c_char),
     ) -> Option<PartitionManager> {
         let mut package_manager: PartitionManager;
+        let Some(game) = Game::from_name(&game_version) else {
+            let msg = std::ffi::CString::new(format!("invalid game version: {}", game_version)).unwrap();
+            log_callback(msg.as_ptr());
+            return None;
+        };
         let retail_path = PathBuf::from(&retail_folder);
         let thumbs_path = find_entry_ignoring_case(&retail_path, "thumbs.dat");
-        let thumbs = match IniFileSystem::from_path(&thumbs_path.as_path(), XteaConfig::Woa) {
+        let thumbs = match IniFileSystem::from_path(&thumbs_path.as_path(), game.xtea_config()) {
             Ok(c) => c,
             Err(e) => {
                 let msg =
@@ -48,7 +53,15 @@ impl PackageScan {
             }
         };
 
-        let app_options = &thumbs.root()["application"];
+        let Some(app_options) = thumbs.root().section("application") else {
+            let msg = std::ffi::CString::new(format!(
+                "thumbs.dat has no [application] section: is {} the right game version?",
+                game_version
+            ))
+            .unwrap();
+            log_callback(msg.as_ptr());
+            return None;
+        };
         let runtime_path: PathBuf;
         if let (Some(proj_path), Some(relative_runtime_path)) = (
             app_options.options().get("PROJECT_PATH"),
@@ -89,8 +102,8 @@ impl PackageScan {
             }
         };
 
-        let partitions = match PackageDefinitionSource::HM3(package_defs_bytes.clone())
-            .read()
+        let partitions = match game
+            .read_package_definition(package_defs_bytes)
             .context("Couldn't read packagedefinition")
         {
             Ok(partitions) => partitions,
@@ -127,29 +140,6 @@ impl PackageScan {
                 log_callback(msg.as_ptr());
             }
         };
-
-        let mut package_defs = match match game_version.as_str() {
-            "HM3" => PackageDefinitionSource::HM3(package_defs_bytes).read(),
-            e => {
-                let msg = std::ffi::CString::new(format!("invalid game version: {}", e)).unwrap();
-                log_callback(msg.as_ptr());
-
-                return None;
-            }
-        } {
-            Ok(defs) => defs,
-            Err(e) => {
-                let msg =
-                    std::ffi::CString::new(format!("Failed to parse package definitions {}", e))
-                        .unwrap();
-                log_callback(msg.as_ptr());
-                return None;
-            }
-        };
-
-        for partition in package_defs.iter_mut() {
-            partition.set_max_patch_level(301);
-        }
 
         if let Err(e) = package_manager.mount_partitions(progress_callback) {
             let msg =
@@ -202,6 +192,52 @@ impl PackageScan {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use glacier_base::encryption::xtea::{Xtea, XteaConfig};
+
+    extern "C" fn test_log_callback(msg: *const c_char) {
+        eprintln!("{}", unsafe { std::ffi::CStr::from_ptr(msg) }.to_string_lossy());
+    }
+
+    /// A 007 First Light install with no packages: Retail/thumbs.dat and Runtime/packagedefinition.txt, both
+    /// encrypted with the game's key.
+    #[test]
+    fn test_scans_first_light_install() {
+        let game_folder = std::env::temp_dir().join(format!("navkit-rpkg-lib-fl-{}", std::process::id()));
+        let retail = game_folder.join("Retail");
+        let runtime = game_folder.join("Runtime");
+        fs::create_dir_all(&retail).unwrap();
+        fs::create_dir_all(&runtime).unwrap();
+        let xtea = Xtea::new(XteaConfig::Knt);
+        fs::write(
+            retail.join("thumbs.dat"),
+            xtea.encrypt_text_file("[application]\r\nPROJECT_PATH=..\\\r\nRUNTIME_PATH=Runtime\r\n".to_string())
+                .unwrap(),
+        )
+        .unwrap();
+        fs::write(
+            runtime.join("packagedefinition.txt"),
+            xtea.encrypt_text_file("@partition name=super parent=none type=standard patchlevel=9\r\n".to_string())
+                .unwrap(),
+        )
+        .unwrap();
+
+        let scanned = PackageScan::scan_packages(
+            retail.to_string_lossy().into_owned(),
+            "KNT".to_string(),
+            test_log_callback,
+        );
+        // The Woa key cannot read First Light's thumbs.dat.
+        let wrong_game = PackageScan::scan_packages(
+            retail.to_string_lossy().into_owned(),
+            "HM3".to_string(),
+            test_log_callback,
+        );
+        fs::remove_dir_all(&game_folder).ok();
+
+        let partition_manager = scanned.expect("First Light install was not scanned");
+        assert!(partition_manager.partitions.is_empty());
+        assert!(wrong_game.is_none());
+    }
 
     #[test]
     fn test_resource_info_and_partition_new() {

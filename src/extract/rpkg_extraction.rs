@@ -1,3 +1,4 @@
+use crate::package::game::{game_of, Game};
 use crate::package::game_path::find_entry_ignoring_case;
 use crate::{json_serde::entities_json::EntitiesJson, package::package_scan::PackageScan};
 use anyhow::{bail, Context};
@@ -38,10 +39,15 @@ fn output_file_extension(resource_type: &str) -> Option<String> {
     }
 }
 
-fn extract_gfx_from_gfxf(data: &[u8]) -> anyhow::Result<Vec<u8>> {
-    let gfxf = glacier_bin1::deserialize::<glacier_bin1::game::h3::SGFxMovieResource>(data)
-        .context("Failed to deserialize GFXF BIN1 resource")?;
-    Ok(gfxf.gfx_data)
+fn extract_gfx_from_gfxf(data: &[u8], game: Game) -> anyhow::Result<Vec<u8>> {
+    match game {
+        Game::Hm3 => Ok(glacier_bin1::deserialize::<glacier_bin1::game::h3::SGFxMovieResource>(data)
+            .context("Failed to deserialize GFXF BIN1 resource")?
+            .gfx_data),
+        Game::Knt => Ok(glacier_bin1::deserialize::<glacier_bin1::game::fl::SGFxMovieResource>(data)
+            .context("Failed to deserialize 007 First Light GFXF BIN1 resource")?
+            .gfx_data),
+    }
 }
 
 impl RpkgExtraction {
@@ -77,6 +83,7 @@ impl RpkgExtraction {
             return -1;
         };
         let file_extension_ref = &file_extension;
+        let game = game_of(partition_manager);
         let resource_count = needed_hashes_list.len();
         let target_num_threads = 10;
         let output_folder_ref = &output_folder;
@@ -203,17 +210,16 @@ impl RpkgExtraction {
 
                         if resource_type_ref == "TEXT" {
                             // Try different game versions until one works
-                            // H1 (HM2016) first since it's most likely for older maps
-                            let game_versions = [
-                                GlacierGame::H1,
-                                GlacierGame::H2,
-                                GlacierGame::H3,
-                            ];
+                            // H1 (HM2016) first since it's most likely for older maps. 007 First Light has its own.
+                            let game_versions: &[GlacierGame] = match game {
+                                Game::Hm3 => &[GlacierGame::H1, GlacierGame::H2, GlacierGame::H3],
+                                Game::Knt => &[GlacierGame::FL],
+                            };
 
                             let mut texture = None;
                             let mut last_error = String::new();
 
-                            for game_version in &game_versions {
+                            for game_version in game_versions {
                                 match TextureMap::from_memory(&resource_contents, (*game_version).into()) {
                                     Ok(result) => {
                                         texture = Some(result);
@@ -265,7 +271,7 @@ impl RpkgExtraction {
                                             let mut mipblock = None;
                                             let mut last_mip_error = String::new();
 
-                                            for game_version in &game_versions {
+                                            for game_version in game_versions {
                                                 match MipblockData::from_memory(&texd_data, (*game_version).into()) {
                                                     Ok(result) => {
                                                         mipblock = Some(result);
@@ -319,7 +325,7 @@ impl RpkgExtraction {
                                 }
                             };
                         } else if resource_type_ref == "GFXF" {
-                            resource_contents = match extract_gfx_from_gfxf(&resource_contents) {
+                            resource_contents = match extract_gfx_from_gfxf(&resource_contents, game) {
                                 Ok(gfx_data) => gfx_data,
                                 Err(e) => {
                                     let msg = std::ffi::CString::new(format!(
@@ -628,12 +634,26 @@ mod tests {
         })
         .unwrap();
 
-        assert_eq!(extract_gfx_from_gfxf(&gfxf).unwrap(), payload);
+        assert_eq!(extract_gfx_from_gfxf(&gfxf, Game::Hm3).unwrap(), payload);
+    }
+
+    #[test]
+    fn extracts_gfx_payload_from_first_light_gfxf() {
+        let payload = b"first-light-gfx";
+        let gfxf = glacier_bin1::serialize(&glacier_bin1::game::fl::SGFxMovieResource {
+            gfx_data: payload.to_vec(),
+            images_filename: vec![ecow::EcoString::from("image1.png")],
+            images_data: vec![b"png-data".to_vec()],
+        })
+        .unwrap();
+
+        assert_eq!(extract_gfx_from_gfxf(&gfxf, Game::Knt).unwrap(), payload);
+        assert!(extract_gfx_from_gfxf(&[], Game::Knt).is_err());
     }
 
     #[test]
     fn rejects_invalid_gfxf_bin1_data() {
-        assert!(extract_gfx_from_gfxf(&[]).is_err());
+        assert!(extract_gfx_from_gfxf(&[], Game::Hm3).is_err());
     }
 
     #[test]
@@ -674,7 +694,7 @@ mod tests {
         })
         .unwrap();
 
-        let result = extract_gfx_from_gfxf(&gfxf).unwrap();
+        let result = extract_gfx_from_gfxf(&gfxf, Game::Hm3).unwrap();
         assert_eq!(result, b"test-gfx");
     }
 
@@ -687,7 +707,7 @@ mod tests {
         })
         .unwrap();
 
-        let result = extract_gfx_from_gfxf(&gfxf).unwrap();
+        let result = extract_gfx_from_gfxf(&gfxf, Game::Hm3).unwrap();
         assert_eq!(result, b"");
     }
 

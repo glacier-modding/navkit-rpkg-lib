@@ -139,10 +139,15 @@ pub extern "C" fn scan_packages(
     let retail_folder_str = unsafe { CStr::from_ptr(retail_folder).to_string_lossy().into_owned() };
     let game_version_str = unsafe { CStr::from_ptr(game_version).to_string_lossy().into_owned() };
 
+    let game = package::game::Game::from_name(&game_version_str);
     let pm = PackageScan::scan_packages(retail_folder_str, game_version_str, log_callback);
-    match pm {
-        Some(manager) => Box::into_raw(Box::new(manager)),
-        None => std::ptr::null_mut(),
+    match (pm, game) {
+        (Some(manager), Some(game)) => {
+            let ptr = Box::into_raw(Box::new(manager));
+            package::game::remember_game(ptr, game);
+            ptr
+        }
+        _ => std::ptr::null_mut(),
     }
 }
 
@@ -421,6 +426,7 @@ pub extern "C" fn free_partition_manager(
     if ptr.is_null() {
         return;
     }
+    package::game::forget_game(ptr);
     unsafe {
         let _ = Box::from_raw(ptr);
     }
