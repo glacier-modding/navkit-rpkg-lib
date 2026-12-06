@@ -1,3 +1,10 @@
+# navkit-rpkg-lib v1.12.0
+
+## Enhancements
+- Read 007 First Light resource packages
+
+Full Changelog: https://github.com/glacier-modding/navkit-rpkg-lib/compare/v1.11.0...v1.12.0
+
 # navkit-rpkg-lib v1.11.0
 
 ## Enhancements
