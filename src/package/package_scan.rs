@@ -1,4 +1,5 @@
-use crate::package::game::Game;
+use crate::package::alpha_package;
+use crate::package::game::{game_of, Game};
 use crate::package::game_path::{find_entry_ignoring_case, resolve_game_path};
 use anyhow::Context;
 use glacier_ini::IniFileSystem;
@@ -10,7 +11,7 @@ use rpkg_rs::resource::resource_partition::PatchId;
 use rpkg_rs::resource::runtime_resource_id::RuntimeResourceID;
 use std::fs;
 use std::os::raw::c_char;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub struct ResourceInfoAndPartition {
     pub last_occurrence: ResourceInfo,
@@ -42,6 +43,9 @@ impl PackageScan {
             return None;
         };
         let retail_path = PathBuf::from(&retail_folder);
+        if game == Game::Hm2016Alpha {
+            return Self::scan_alpha_packages(&alpha_package::runtime_folder(&retail_path), log_callback);
+        }
         let thumbs_path = find_entry_ignoring_case(&retail_path, "thumbs.dat");
         let thumbs = match IniFileSystem::from_path(&thumbs_path.as_path(), game.xtea_config()) {
             Ok(c) => c,
@@ -122,32 +126,35 @@ impl PackageScan {
         let msg = std::ffi::CString::new("Mounting partitions...").unwrap();
         log_callback(msg.as_ptr());
 
-        //read the packagedefs here
-        let mut last_index = 0;
-        let mut progress = 0.0;
-        let progress_callback = |current, state: &PartitionState| {
-            if current != last_index {
-                last_index = current;
-            }
-            let install_progress = (state.install_progress * 10.0).ceil() / 10.0;
-
-            progress = install_progress;
-
-            if progress == 1.0 {
-                progress = 0.0;
-                let msg =
-                    std::ffi::CString::new(format!("Done mounting partition {}", current)).unwrap();
-                log_callback(msg.as_ptr());
-            }
-        };
-
-        if let Err(e) = package_manager.mount_partitions(progress_callback) {
+        if let Err(e) = package_manager.mount_partitions(Self::log_progress(log_callback)) {
             let msg =
                 std::ffi::CString::new(format!("failed to init package manager: {}", e)).unwrap();
             log_callback(msg.as_ptr());
             return None;
         };
         Some(package_manager)
+    }
+
+    fn scan_alpha_packages(
+        runtime_folder: &Path,
+        log_callback: extern "C" fn(*const c_char),
+    ) -> Option<PartitionManager> {
+        let log = |text: String| log_callback(std::ffi::CString::new(text).unwrap_or_default().as_ptr());
+        log(format!("Mounting the Hitman (2016) Alpha's packages in {runtime_folder:?}"));
+        alpha_package::mount(runtime_folder, Self::log_progress(log_callback))
+            .map_err(|e| log(format!("failed to init package manager: {e:#}")))
+            .ok()
+    }
+
+    fn log_progress(log_callback: extern "C" fn(*const c_char)) -> impl FnMut(usize, &PartitionState) {
+        move |current, state| {
+            let install_progress = (state.install_progress * 10.0).ceil() / 10.0;
+            if install_progress == 1.0 {
+                let msg =
+                    std::ffi::CString::new(format!("Done mounting partition {}", current)).unwrap();
+                log_callback(msg.as_ptr());
+            }
+        }
     }
 
     pub fn get_resource_info(
@@ -184,7 +191,10 @@ impl PackageScan {
         }
         Some(ResourceInfoAndPartition::new(
             last_occurrence.unwrap().clone(),
-            last_partition.unwrap(),
+            match game_of(package_manager) {
+                Game::Hm2016Alpha => alpha_package::original_package_name(&last_partition.unwrap()),
+                _ => last_partition.unwrap(),
+            },
         ))
     }
 }

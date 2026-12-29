@@ -130,6 +130,9 @@ pub extern "C" fn extract_resources_from_rpkg(
     }
 }
 
+/// Scans the packages of the game that `game_version` names: "HM3", "KNT" or "FL" for 007 First Light, or "HM2016ALPHA"
+/// for the Hitman (2016) Alpha. `retail_folder` is the install's Retail folder, or for the Alpha, which has none, the
+/// install folder itself. Returns null when they can't be read. Free the result with `free_partition_manager`.
 #[no_mangle]
 pub extern "C" fn scan_packages(
     retail_folder: *const c_char,
@@ -140,11 +143,11 @@ pub extern "C" fn scan_packages(
     let game_version_str = unsafe { CStr::from_ptr(game_version).to_string_lossy().into_owned() };
 
     let game = package::game::Game::from_name(&game_version_str);
-    let pm = PackageScan::scan_packages(retail_folder_str, game_version_str, log_callback);
+    let pm = PackageScan::scan_packages(retail_folder_str.clone(), game_version_str, log_callback);
     match (pm, game) {
         (Some(manager), Some(game)) => {
             let ptr = Box::into_raw(Box::new(manager));
-            package::game::remember_game(ptr, game);
+            package::game::remember_game(ptr, game, retail_folder_str.into());
             ptr
         }
         _ => std::ptr::null_mut(),

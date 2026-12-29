@@ -5,6 +5,7 @@ use rpkg_rs::resource::pdefs::{
     PackageDefinitionError, PackageDefinitionParser, PackageDefinitionSource, PartitionInfo,
 };
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{LazyLock, Mutex};
 
 /// A game whose packages can be scanned, named by the `game_version` that `scan_packages` is given.
@@ -14,33 +15,36 @@ pub enum Game {
     Hm3,
     /// 007 First Light.
     Knt,
+    /// The Alpha of Hitman (2016). See `alpha_package`.
+    Hm2016Alpha,
 }
 
 impl Game {
-    /// "HM3", or "KNT" or "FL" for 007 First Light, in any case. None for any other name.
+    /// "HM3", "KNT" or "FL" for 007 First Light, or "HM2016ALPHA" for the Hitman (2016) Alpha, in any case. None for any other name.
     pub fn from_name(name: &str) -> Option<Self> {
         match name.to_ascii_uppercase().as_str() {
             "HM3" => Some(Game::Hm3),
             "KNT" | "FL" => Some(Game::Knt),
+            "HM2016ALPHA" => Some(Game::Hm2016Alpha),
             _ => None,
         }
     }
 
-    /// The key thumbs.dat is encrypted with.
+    /// The key thumbs.dat is encrypted with. The Alpha has no thumbs.dat.
     pub fn xtea_config(self) -> XteaConfig {
         match self {
-            Game::Hm3 => XteaConfig::Woa,
+            Game::Hm3 | Game::Hm2016Alpha => XteaConfig::Woa,
             Game::Knt => XteaConfig::Knt,
         }
     }
 
-    /// The partitions a packagedefinition.txt lists, encrypted or not.
+    /// The partitions a packagedefinition.txt lists, encrypted or not. `alpha_package` reads the Alpha's.
     pub fn read_package_definition(
         self,
         data: Vec<u8>,
     ) -> Result<Vec<PartitionInfo>, PackageDefinitionError> {
         match self {
-            Game::Hm3 => PackageDefinitionSource::HM3(data).read(),
+            Game::Hm3 | Game::Hm2016Alpha => PackageDefinitionSource::HM3(data).read(),
             Game::Knt => BondParser::parse(&data),
         }
     }
@@ -49,19 +53,20 @@ impl Game {
         match self {
             Game::Hm3 => glacier_commons::game::GlacierGame::H3,
             Game::Knt => glacier_commons::game::GlacierGame::FL,
+            Game::Hm2016Alpha => glacier_commons::game::GlacierGame::H1,
         }
     }
 }
 
-/// The game each partition manager that `scan_packages` returned was scanned for, by its address, so that the C
-/// functions taking one need no game argument.
-static GAMES: LazyLock<Mutex<HashMap<usize, Game>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+/// The game each partition manager that `scan_packages` returned was scanned for, and the folder it was given, by the
+/// partition manager's address, so that the C functions taking one need no game argument.
+static GAMES: LazyLock<Mutex<HashMap<usize, (Game, PathBuf)>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
-pub fn remember_game(partition_manager: *const PartitionManager, game: Game) {
+pub fn remember_game(partition_manager: *const PartitionManager, game: Game, folder: PathBuf) {
     GAMES
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .insert(partition_manager as usize, game);
+        .insert(partition_manager as usize, (game, folder));
 }
 
 pub fn forget_game(partition_manager: *const PartitionManager) {
@@ -77,8 +82,16 @@ pub fn game_of(partition_manager: &PartitionManager) -> Game {
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .get(&(partition_manager as *const PartitionManager as usize))
-        .copied()
-        .unwrap_or(Game::Hm3)
+        .map_or(Game::Hm3, |(game, _)| *game)
+}
+
+/// The folder `scan_packages` was given for `partition_manager`. None unless `remember_game` was told it.
+pub fn folder_of(partition_manager: &PartitionManager) -> Option<PathBuf> {
+    GAMES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&(partition_manager as *const PartitionManager as usize))
+        .map(|(_, folder)| folder.clone())
 }
 
 #[cfg(test)]
@@ -91,6 +104,7 @@ mod tests {
         assert_eq!(Game::from_name("HM3"), Some(Game::Hm3));
         assert_eq!(Game::from_name("knt"), Some(Game::Knt));
         assert_eq!(Game::from_name("FL"), Some(Game::Knt));
+        assert_eq!(Game::from_name("HM2016Alpha"), Some(Game::Hm2016Alpha));
         assert_eq!(Game::from_name("HMA"), None);
     }
 

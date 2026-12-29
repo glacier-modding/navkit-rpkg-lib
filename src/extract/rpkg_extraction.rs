@@ -1,4 +1,5 @@
-use crate::package::game::{game_of, Game};
+use crate::package::alpha_package;
+use crate::package::game::{folder_of, game_of, Game};
 use crate::package::game_path::find_entry_ignoring_case;
 use crate::{json_serde::entities_json::EntitiesJson, package::package_scan::PackageScan};
 use anyhow::{bail, Context};
@@ -41,7 +42,7 @@ fn output_file_extension(resource_type: &str) -> Option<String> {
 
 fn extract_gfx_from_gfxf(data: &[u8], game: Game) -> anyhow::Result<Vec<u8>> {
     match game {
-        Game::Hm3 => Ok(glacier_bin1::deserialize::<glacier_bin1::game::h3::SGFxMovieResource>(data)
+        Game::Hm3 | Game::Hm2016Alpha => Ok(glacier_bin1::deserialize::<glacier_bin1::game::h3::SGFxMovieResource>(data)
             .context("Failed to deserialize GFXF BIN1 resource")?
             .gfx_data),
         Game::Knt => Ok(glacier_bin1::deserialize::<glacier_bin1::game::fl::SGFxMovieResource>(data)
@@ -182,22 +183,27 @@ impl RpkgExtraction {
                         //     "Thread {}: Extracting hash {}.",
                         //     chunk_i, hash)
                         // ).unwrap();
-                        let rpkg = match resource_packages.entry(last_partition.clone()) {
-                            std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
-                            std::collections::hash_map::Entry::Vacant(entry) => {
-                                match ResourcePackage::from_file(&package_path_buf) {
-                                    Ok(pkg) => entry.insert(pkg),
-                                    Err(e) => {
-                                        let msg = std::ffi::CString::new(format!("Thread {}: Failed to parse resource package {}: {}", chunk_i, package_path_buf.to_str().unwrap(), e))
-                                        .unwrap();
-                                        log_callback(msg.as_ptr());
-                                        chunk_failed = true;
-                                        continue 'resources;
+                        let resource = if game == Game::Hm2016Alpha {
+                            alpha_package::read_resource(package_path, &resource_info.last_occurrence)
+                        } else {
+                            let rpkg = match resource_packages.entry(last_partition.clone()) {
+                                std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+                                std::collections::hash_map::Entry::Vacant(entry) => {
+                                    match ResourcePackage::from_file(&package_path_buf) {
+                                        Ok(pkg) => entry.insert(pkg),
+                                        Err(e) => {
+                                            let msg = std::ffi::CString::new(format!("Thread {}: Failed to parse resource package {}: {}", chunk_i, package_path_buf.to_str().unwrap(), e))
+                                            .unwrap();
+                                            log_callback(msg.as_ptr());
+                                            chunk_failed = true;
+                                            continue 'resources;
+                                        }
                                     }
                                 }
-                            }
+                            };
+                            rpkg.read_resource(&rrid).map_err(anyhow::Error::from)
                         };
-                        let mut resource_contents = match rpkg.read_resource(&rrid) {
+                        let mut resource_contents = match resource {
                             Ok(c) => c,
                             Err(e) => {
                                 let msg = std::ffi::CString::new(format!("Thread {} Failed to extract resource {}: {}", chunk_i, hash, e))
@@ -214,6 +220,7 @@ impl RpkgExtraction {
                             let game_versions: &[GlacierGame] = match game {
                                 Game::Hm3 => &[GlacierGame::H1, GlacierGame::H2, GlacierGame::H3],
                                 Game::Knt => &[GlacierGame::FL],
+                                Game::Hm2016Alpha => &[GlacierGame::H1],
                             };
 
                             let mut texture = None;
@@ -482,17 +489,33 @@ impl RpkgExtraction {
                 .into_iter()
                 .find(|(x, _)| *x.rrid() == resource_id)
             {
+                let data = if game_of(partition_manager) == Game::Hm2016Alpha {
+                    Self::read_alpha_resource(&resource_id, partition_manager)
+                        .with_context(|| format!("Couldn't extract {resource_id}"))?
+                } else {
+                    partition
+                        .read_resource(&resource_id)
+                        .with_context(|| format!("Couldn't extract {resource_id} using rpkg-rs"))?
+                };
                 return Ok((
                     info.try_into()
                         .with_context(|| format!("Couldn't extract resource {resource_id}"))?,
-                    partition
-                        .read_resource(&resource_id)
-                        .with_context(|| format!("Couldn't extract {resource_id} using rpkg-rs"))?,
+                    data,
                 ));
             }
         }
 
         bail!("Couldn't find {resource_id} in any partition when extracting resource");
+    }
+
+    fn read_alpha_resource(
+        resource_id: &RuntimeResourceID,
+        partition_manager: &PartitionManager,
+    ) -> anyhow::Result<Vec<u8>> {
+        let folder = folder_of(partition_manager).context("The Alpha's folder is not known")?;
+        let resource = PackageScan::get_resource_info(partition_manager, resource_id).context("It has no package")?;
+        let package = find_entry_ignoring_case(&alpha_package::runtime_folder(&folder), &resource.last_partition);
+        alpha_package::read_resource(&package, &resource.last_occurrence)
     }
 
     pub fn get_mati_json_by_hash(

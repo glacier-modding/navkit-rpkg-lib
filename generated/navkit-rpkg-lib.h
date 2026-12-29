@@ -40,6 +40,9 @@ void extract_resources_from_rpkg(const char *runtime_folder,
                                  const char *resource_type,
                                  void (*log_callback)(const char*));
 
+/// Scans the packages of the game that `game_version` names: "HM3", "KNT" or "FL" for 007 First Light, or "HM2016ALPHA"
+/// for the Hitman (2016) Alpha. `retail_folder` is the install's Retail folder, or for the Alpha, which has none, the
+/// install folder itself. Returns null when they can't be read. Free the result with `free_partition_manager`.
 PartitionManager *scan_packages(const char *retail_folder,
                                 const char *game_version,
                                 void (*log_callback)(const char*));
