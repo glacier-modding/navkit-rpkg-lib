@@ -1,3 +1,10 @@
+# navkit-rpkg-lib v1.13.0
+
+## Enhancements
+- Read Hitman (2016) Alpha resource packages
+
+Full Changelog: https://github.com/glacier-modding/navkit-rpkg-lib/compare/v1.12.0...v1.13.0
+
 # navkit-rpkg-lib v1.12.0
 
 ## Enhancements
